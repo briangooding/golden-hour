@@ -1,6 +1,6 @@
 # Golden Hour
 
-A small phone-friendly web app that tells you when golden hour is where you are.
+See when golden hour starts and ends where you are, right on your phone
 
 ## Live
 https://briangooding.github.io/golden-hour/
