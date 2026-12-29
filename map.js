@@ -133,7 +133,7 @@
   // direction once a day at most latitudes; near the tropics it can pass a direction more than
   // once, so prefer a time when it is up. Returns null if it never points that way.
   function timeAtAzimuth(az, lat, lng) {
-    const start = atHour(state.date, 0).valueOf(), step = 10 * 60000;
+    const start = Zone.instant(state.date, 0, 0, state.tz).valueOf(), step = 10 * 60000;
     const diff = (t) => ((Sun.sunPosition(new Date(t), lat, lng).azimuth - az + 540) % 360) - 180;
     const hits = [];
     let t0 = start, d0 = diff(t0);
@@ -153,18 +153,23 @@
   }
 
   // The moment the map shows: now, or the time picked by dragging the sun.
-  let pickedAz = null;
-  const shownTime = () => (pickedAz == null ? null : timeAtAzimuth(pickedAz, state.lat, state.lng));
+  // A time is picked either by dragging the sun (a direction) or with the slider (a clock time).
+  let pickedAz = null, pickedMinutes = null;
+  const picked = () => pickedAz != null || pickedMinutes != null;
+  const shownTime = () => {
+    if (pickedMinutes != null) return Zone.instant(state.date, Math.floor(pickedMinutes / 60), pickedMinutes % 60, state.tz);
+    return pickedAz == null ? null : timeAtAzimuth(pickedAz, state.lat, state.lng);
+  };
 
   function whenLabel(t) {
     const now = new Date();
-    if (sameDay(t, now)) return `${t < now ? 'earlier today' : 'today'} at ${fmtTime(t)}`;
-    return `${t.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} at ${fmtTime(t)}`;
+    if (onSameDay(t, now)) return `${t < now ? 'earlier today' : 'today'} at ${fmtTime(t)}`;
+    return `${fmtDate(t)} at ${fmtTime(t)}`;
   }
 
   function showChip(t) {
-    $('sunChip').hidden = pickedAz == null;
-    if (pickedAz == null) return;
+    $('sunChip').hidden = !picked();
+    if (!picked()) return;
     $('sunChipText').textContent = t ? `Sun here ${whenLabel(t)}` : 'The sun never points this way on this day';
   }
 
@@ -205,14 +210,20 @@
       frame = requestAnimationFrame(() => {
         const p = sun.getLatLng();
         pickedAz = bearing(state.lat, state.lng, p.lat, p.lng);
+        pickedMinutes = null;
         const t = shownTime();
         drawRays(state.lat, state.lng, t, true);
         showStats(t);
       });
     });
     sun.on('dragend', () => { dragging = false; window.renderSky(); });
-    $('sunNow').addEventListener('click', () => { pickedAz = null; window.renderSky(); });
   }
+  $('sunNow').addEventListener('click', () => { pickedAz = pickedMinutes = null; window.renderSky(); });
+  $('timeSlider').addEventListener('input', (e) => {
+    pickedMinutes = Number(e.target.value);
+    pickedAz = null;
+    window.renderSky();
+  });
 
   // Draws the lines for `when` (default now). While the sun is being dragged it stays under
   // the finger; otherwise it sits at the end of its line.
@@ -262,6 +273,9 @@
     $('skyTitle').textContent = t ? `Sun ${whenLabel(t)}` : viewingToday() ? 'Sun right now' : `Sun ${whenLabel(viewNow())}`;
     drawGauge(pos.altitude);
     showChip(t);
+    const clock = Zone.parts(t || viewNow(), state.tz);
+    if (pickedMinutes == null) $('timeSlider').value = (clock.hour % 24) * 60 + clock.minute;
+    $('timeSlider').setAttribute('aria-valuetext', fmtTime(t || viewNow()));
     shownSunAz = pos.azimuth;
     shownSunUp = pos.altitude > -0.833;
     showFacing();

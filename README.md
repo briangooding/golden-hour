@@ -12,8 +12,7 @@ Moved here from `bg_github/golden-hour/` in November 2026. The old address forwa
 - Countdown to the next golden hour, or how much is left if it's happening now
 - **Sun right now**: a live map of where you are with the sun's compass direction, sunrise/sunset directions and which way shadows fall, plus a gauge of how high the sun is (golden-hour band marked)
 - Today's sunrise, sunset, golden hour and blue hour, with a day timeline; pick any date to plan ahead
-- **Remind me 30 min before**: one tap adds the next golden hour to your calendar with an alert 30 minutes ahead
-- More reminders:
+- Reminders:
   - **Add to calendar** downloads an event (optionally the next 7 days) with an alert 0–60 min before. This works even when the app is closed.
   - **Alert in this app** rings with a notification while the app is open.
 

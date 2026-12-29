@@ -38,7 +38,21 @@ const CITIES = [
 const $ = (id) => document.getElementById(id);
 // `date` is the day being viewed. Unless a day was picked (`pinnedDate`), it follows today,
 // so the app rolls over at midnight on its own.
-const state = { lat: null, lng: null, date: new Date(), pinnedDate: false, manual: false };
+// `tz` is the shown place's time zone (undefined: the phone's). `tzPending` means a chosen spot's zone
+// isn't known yet.
+const state = { lat: null, lng: null, date: new Date(), pinnedDate: false, manual: false, tz: undefined, tzPending: false };
+
+// Zones for the cities that don't carry one above (those are only used to guess a starting city).
+const CITY_ZONES = {
+  'Boston': 'America/New_York', 'Washington DC': 'America/New_York', 'Philadelphia': 'America/New_York', 'Miami': 'America/New_York',
+  'Atlanta': 'America/New_York', 'Montreal': 'America/Toronto', 'Minneapolis': 'America/Chicago', 'Dallas': 'America/Chicago',
+  'Houston': 'America/Chicago', 'Austin': 'America/Chicago', 'New Orleans': 'America/Chicago', 'Salt Lake City': 'America/Denver',
+  'Las Vegas': 'America/Los_Angeles', 'San Diego': 'America/Los_Angeles', 'San Francisco': 'America/Los_Angeles',
+  'Portland': 'America/Los_Angeles', 'Seattle': 'America/Los_Angeles', 'Rio de Janeiro': 'America/Sao_Paulo',
+  'Edinburgh': 'Europe/London', 'Manchester': 'Europe/London', 'Barcelona': 'Europe/Madrid', 'Munich': 'Europe/Berlin',
+  'Milan': 'Europe/Rome', 'Cape Town': 'Africa/Johannesburg', 'Mumbai': 'Asia/Kolkata', 'Bengaluru': 'Asia/Kolkata',
+  'Chiang Mai': 'Asia/Bangkok', 'Phuket': 'Asia/Bangkok', 'Hanoi': 'Asia/Bangkok', 'Beijing': 'Asia/Shanghai', 'Osaka': 'Asia/Tokyo',
+};
 // Only the phone's own location is remembered, as a placeholder until a fresh fix arrives.
 // A city, typed coordinates or a pinned spot never outlive the visit.
 const store = {
@@ -46,14 +60,21 @@ const store = {
   set(v) { try { localStorage.setItem('gh-phone-loc', JSON.stringify(v)); localStorage.removeItem('gh-place'); } catch {} },
 };
 
-const fmtTime = (d) => d ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—';
+const fmtTime = (d) => d ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: state.tz }) : '—';
+// A moment's date, as read in the shown place.
+const fmtDate = (t, opts = { weekday: 'short', month: 'short', day: 'numeric' }) => t.toLocaleDateString([], { ...opts, timeZone: state.tz });
 const fmtRange = (w) => w ? `${fmtTime(w.start)} – ${fmtTime(w.end)}` : 'None';
 const fmtDuration = (ms) => {
   const mins = Math.max(0, Math.round(ms / 60000));
   const h = Math.floor(mins / 60), m = mins % 60;
   return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
 };
-const sameDay = (a, b) => a.toDateString() === b.toDateString();
+const dayOf = (t) => Zone.dayOf(t, state.tz);
+const today = () => dayOf(new Date());
+const sameDay = (a, b) => a.toDateString() === b.toDateString(); // two calendar days
+const onSameDay = (a, b) => sameDay(dayOf(a), dayOf(b)); // two moments, in the shown place
+// Change text only when it differs, so screen readers aren't told the same thing every 30 seconds.
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 // "6:58 – 7:43 AM": say AM/PM once when both times share it.
 function fmtShortRange(a, b) {
@@ -77,19 +98,18 @@ const atHour = (d, h) => { const x = new Date(d); x.setHours(h, 0, 0, 0); return
 const coordLabel = (lat, lng) =>
   `${Math.abs(lat).toFixed(3)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(3)}° ${lng >= 0 ? 'E' : 'W'}`;
 
-const viewingToday = () => sameDay(state.date, new Date());
+const viewingToday = () => sameDay(state.date, today());
 
-// "Now" on the day being viewed: the current clock time moved to that date.
+// "Now" on the day being viewed: the place's current clock time moved to that date.
 function viewNow() {
   const now = new Date();
   if (viewingToday()) return now;
-  const t = new Date(state.date);
-  t.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), 0);
-  return t;
+  const p = Zone.parts(now, state.tz);
+  return Zone.instant(state.date, p.hour % 24, p.minute, state.tz);
 }
 
 function windowsFor(day) {
-  const g = Sun.goldenHours(atHour(day, 12), state.lat, state.lng);
+  const g = Sun.goldenHours(Zone.instant(day, 12, 0, state.tz), state.lat, state.lng);
   return [
     { name: 'Morning golden hour', w: g.morningGolden },
     { name: 'Evening golden hour', w: g.eveningGolden },
@@ -100,10 +120,10 @@ function renderOtherDayHero() {
   const day = state.date;
   const wins = windowsFor(day);
   const am = wins.find((x) => x.name.startsWith('Morning')), pm = wins.find((x) => x.name.startsWith('Evening'));
-  const days = Math.round((atHour(day, 12) - atHour(new Date(), 12)) / 86400000);
+  const days = Math.round((atHour(day, 12) - atHour(today(), 12)) / 86400000);
   const rel = days === 1 ? 'Tomorrow' : days === -1 ? 'Yesterday' : days > 0 ? `In ${days} days` : `${-days} days ago`;
   $('hero').classList.remove('now');
-  $('heroLabel').textContent = `Evening golden hour · ${day.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`;
+  setText($('heroLabel'), `Evening golden hour · ${day.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`);
   $('heroBig').textContent = pm ? fmtRange(pm.w) : '—';
   $('heroBig').classList.add('range');
   $('heroDetail').textContent = `${rel} · Morning ${am ? fmtShortRange(am.w.start, am.w.end) : 'none'}`;
@@ -116,7 +136,7 @@ function renderHero() {
   const now = new Date();
   let current = null, next = null;
   for (let i = -1; i < 4 && !next; i++) {
-    const day = new Date(now); day.setDate(day.getDate() + i);
+    const day = Zone.addDays(today(), i);
     for (const x of windowsFor(day)) {
       if (x.w.start <= now && now < x.w.end) current = x;
       else if (x.w.start > now && !next) next = x;
@@ -126,18 +146,18 @@ function renderHero() {
   const sunNote = `Sun ${Math.abs(Math.round(alt))}° ${alt >= 0 ? 'up' : 'down'}`;
   $('hero').classList.toggle('now', !!current);
   if (current) {
-    $('heroLabel').textContent = `${current.name} · happening now`;
+    setText($('heroLabel'), `${current.name} · happening now`);
     $('heroBig').textContent = fmtDuration(current.w.end - now) + ' left';
     $('heroDetail').textContent = `Ends ${fmtTime(current.w.end)} · ${sunNote}`;
   } else if (next) {
-    const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
-    const when = sameDay(next.w.start, now) ? 'today' : sameDay(next.w.start, tomorrow) ? 'tomorrow'
-      : next.w.start.toLocaleDateString([], { weekday: 'short' });
-    $('heroLabel').textContent = `${next.name} starts in`;
+    const nextDay = dayOf(next.w.start);
+    const when = sameDay(nextDay, today()) ? 'today' : sameDay(nextDay, Zone.addDays(today(), 1)) ? 'tomorrow'
+      : fmtDate(next.w.start, { weekday: 'short' });
+    setText($('heroLabel'), `${next.name} starts in`);
     $('heroBig').textContent = fmtDuration(next.w.start - now);
     $('heroDetail').textContent = `${when[0].toUpperCase() + when.slice(1)} ${fmtShortRange(next.w.start, next.w.end)} · ${sunNote}`;
   } else {
-    $('heroLabel').textContent = 'No golden hour in the next few days';
+    setText($('heroLabel'), 'No golden hour in the next few days');
     $('heroBig').textContent = '—';
     $('heroDetail').textContent = `Sun stays too high or low here · ${sunNote}`;
   }
@@ -146,8 +166,8 @@ function renderHero() {
 
 function renderDay() {
   const day = state.date;
-  const g = Sun.goldenHours(atHour(day, 12), state.lat, state.lng);
-  $('dayTitle').textContent = sameDay(day, new Date()) ? 'Today'
+  const g = Sun.goldenHours(Zone.instant(day, 12, 0, state.tz), state.lat, state.lng);
+  $('dayTitle').textContent = viewingToday() ? 'Today'
     : day.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
 
   const rows = [
@@ -162,20 +182,22 @@ function renderDay() {
     `<div class="row"><span class="name"><span class="dot ${dot}"></span>${name}</span><span class="time">${time}</span></div>`
   ).join('');
 
-  const start = atHour(day, 0).getTime();
-  const pct = (t) => Math.min(100, Math.max(0, (t - start) / 864000));
+  const start = Zone.instant(day, 0, 0, state.tz).getTime();
+  const length = Zone.instant(Zone.addDays(day, 1), 0, 0, state.tz).getTime() - start; // 23–25 hours
+  const pct = (t) => Math.min(100, Math.max(0, ((t - start) / length) * 100));
   const seg = (cls, a, b) => (a && b)
     ? `<div class="seg ${cls}" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>` : '';
   let html = seg('day', g.sunrise, g.sunset);
   for (const k of ['morningBlue', 'eveningBlue']) if (g[k]) html += seg('blue', g[k].start, g[k].end);
   for (const k of ['morningGolden', 'eveningGolden']) if (g[k]) html += seg('gold', g[k].start, g[k].end);
-  if (sameDay(day, new Date())) html += `<div class="now-mark" style="left:${pct(Date.now())}%"></div>`;
+  if (viewingToday()) html += `<div class="now-mark" style="left:${pct(Date.now())}%"></div>`;
   $('timeline').innerHTML = html;
 }
 
 function render() {
-  if (!state.pinnedDate && !viewingToday()) state.date = new Date(); // midnight rollover
+  if (!state.pinnedDate && !viewingToday()) state.date = today(); // midnight rollover
   renderDateBar();
+  renderZoneNote();
   if (state.lat == null) return;
   renderHero();
   renderDay();
@@ -186,14 +208,40 @@ function render() {
 
 // `manual` is true for a city, typed coordinates or a pinned spot: the app then stops following
 // the phone until "Back to my location" is tapped or the app is opened again.
-function setPlace(lat, lng, label, note, manual = false) {
+function setPlace(lat, lng, label, note, manual = false, tz) {
   state.lat = lat; state.lng = lng;
   state.manual = manual;
+  state.tz = tz;
+  state.tzPending = manual && !tz; // the forecast tells us the zone of a typed or pinned spot
+  if (!state.pinnedDate) state.date = today();
   $('lat').value = lat.toFixed(4);
   $('lng').value = lng.toFixed(4);
   $('place').textContent = label ? `${label} · ${coordLabel(lat, lng)}` : coordLabel(lat, lng);
   $('backToMe').hidden = !manual;
   setStatus(note || '');
+  render();
+}
+
+// Say whose clock the times are on whenever it isn't the phone's.
+function renderZoneNote() {
+  let msg = '';
+  if (state.tzPending) msg = 'Times are in your phone\'s time zone until this place\'s zone is known.';
+  else if (state.tz && Zone.offset(Date.now(), state.tz) !== Zone.offset(Date.now(), undefined)) {
+    const name = new Intl.DateTimeFormat([], { timeZone: state.tz, timeZoneName: 'short' })
+      .formatToParts(new Date()).find((p) => p.type === 'timeZoneName').value;
+    msg = `Times are local to this place (${name}).`;
+  }
+  setText($('tzNote'), msg);
+  $('tzNote').hidden = !msg;
+}
+
+// Called when the forecast reports the zone of a typed or pinned spot.
+function useZone(tz) {
+  if (!state.tzPending || !tz) return;
+  try { Zone.parts(new Date(), tz); } catch { return; } // a zone this phone doesn't know
+  state.tz = tz;
+  state.tzPending = false;
+  if (!state.pinnedDate) state.date = today();
   render();
 }
 
@@ -214,29 +262,35 @@ function guessFromTimeZone() {
 
 $('cities').innerHTML = CITIES.map((c) => `<option value="${c[0]}"></option>`).join('');
 
+// Lower case without accents, so "sao paulo" finds São Paulo.
+const plain = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
 $('cityForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  const q = $('city').value.trim().toLowerCase();
-  const c = CITIES.find((x) => x[0].toLowerCase() === q) || CITIES.find((x) => x[0].toLowerCase().startsWith(q));
-  if (!q || !c) {
+  const q = plain($('city').value);
+  const exact = CITIES.find((x) => plain(x[0]) === q);
+  const matches = exact ? [exact] : q ? CITIES.filter((x) => plain(x[0]).startsWith(q)) : [];
+  if (!matches.length) {
     setStatus('That city isn\'t in the list. Enter its latitude and longitude instead.', true);
     return;
   }
+  if (matches.length > 1) {
+    setStatus(`Which one? ${matches.map((x) => x[0]).join(', ')}. Type more of the name.`, true);
+    return;
+  }
+  const c = matches[0];
   $('city').value = '';
-  setPlace(c[1], c[2], c[0], '', true);
+  setPlace(c[1], c[2], c[0], '', true, c[3] || CITY_ZONES[c[0]]);
 });
 
 $('coordForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  // Accept "lat, lng" pasted into the first box as well as two separate values.
-  const parts = $('lat').value.split(/[,\s]+/).filter(Boolean);
-  const lat = parseFloat(parts[0]);
-  const lng = parseFloat(parts.length > 1 ? parts[1] : $('lng').value);
-  if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) {
-    setStatus('Enter a latitude from −90 to 90 and a longitude from −180 to 180.', true);
+  const at = Coords.read($('lat').value, $('lng').value);
+  if (!at) {
+    setStatus('Enter a latitude from −90 to 90 and a longitude from −180 to 180, such as 51.5 and −0.12.', true);
     return;
   }
-  setPlace(lat, lng, '', 'Using the coordinates you entered.', true);
+  setPlace(at.lat, at.lng, '', 'Using the coordinates you entered.', true);
 });
 
 // ---- Date bar ----
@@ -244,8 +298,8 @@ $('coordForm').addEventListener('submit', (e) => {
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function renderDateBar() {
-  const d = state.date, today = new Date();
-  const off = Math.round((atHour(d, 12) - atHour(today, 12)) / 86400000);
+  const d = state.date;
+  const off = Math.round((atHour(d, 12) - atHour(today(), 12)) / 86400000);
   const words = { 0: 'Today', 1: 'Tomorrow', [-1]: 'Yesterday' };
   const full = d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   $('dayLabel').textContent = words[off] ? `${words[off]} · ${full}` : full;
@@ -255,17 +309,17 @@ function renderDateBar() {
 
 function setDay(d) {
   state.date = d;
-  state.pinnedDate = !sameDay(d, new Date());
+  state.pinnedDate = !sameDay(d, today());
   render();
 }
 
 $('date').addEventListener('change', (e) => {
   const [y, m, d] = e.target.value.split('-').map(Number);
-  setDay(y ? new Date(y, m - 1, d) : new Date());
+  setDay(y ? new Date(y, m - 1, d, 12) : today());
 });
 $('dayPrev').addEventListener('click', () => { const d = new Date(state.date); d.setDate(d.getDate() - 1); setDay(d); });
 $('dayNext').addEventListener('click', () => { const d = new Date(state.date); d.setDate(d.getDate() + 1); setDay(d); });
-$('dayToday').addEventListener('click', () => setDay(new Date()));
+$('dayToday').addEventListener('click', () => setDay(today()));
 
 // ---- Phone location: checked on every open and return, and followed while the app is open ----
 
@@ -326,7 +380,7 @@ $('backToMe').addEventListener('click', backToMyLocation);
 function upcomingWindows(days) {
   const now = new Date(), out = [];
   for (let i = -1; i <= days; i++) {
-    const day = new Date(now); day.setDate(day.getDate() + i);
+    const day = Zone.addDays(today(), i);
     for (const x of windowsFor(day)) if (x.w.end > now) out.push(x);
   }
   // A solar day can overlap two calendar days; drop duplicates.
@@ -334,11 +388,11 @@ function upcomingWindows(days) {
     .sort((a, b) => a.w.start - b.w.start);
 }
 
-function dayWord(d) {
-  const today = new Date(), tomorrow = new Date(); tomorrow.setDate(today.getDate() + 1);
-  if (sameDay(d, today)) return 'Today';
-  if (sameDay(d, tomorrow)) return 'Tomorrow';
-  return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+function dayWord(t) {
+  const day = dayOf(t);
+  if (sameDay(day, today())) return 'Today';
+  if (sameDay(day, Zone.addDays(today(), 1))) return 'Tomorrow';
+  return fmtDate(t);
 }
 
 let reminderDay = '';
@@ -352,7 +406,7 @@ function renderReminderOptions() {
   let keep = sel.value;
   if (reminderDay !== isoDay(state.date)) { // a new day was picked: offer its golden hours first
     reminderDay = isoDay(state.date);
-    const onDay = opts.find((x) => sameDay(x.w.start, state.date));
+    const onDay = opts.find((x) => sameDay(dayOf(x.w.start), state.date));
     if (onDay) keep = `${onDay.w.start.toISOString()}|${onDay.name.startsWith('Morning') ? 'morning' : 'evening'}`;
   }
   sel.innerHTML = opts.map((x) => {
@@ -363,12 +417,19 @@ function renderReminderOptions() {
 }
 
 // The chosen golden hour, plus the same one (morning/evening) on each following day if asked.
+// Counted from the chosen time, so a date weeks ahead works too.
 function chosenWindows() {
   const [iso, kind] = $('remWhich').value.split('|');
-  if (!iso) return [];
-  const first = new Date(iso);
-  const all = upcomingWindows(9).filter((x) => x.name.toLowerCase().startsWith(kind) && x.w.start >= first - 60000);
-  return $('remWeek').checked ? all.slice(0, 7) : all.slice(0, 1);
+  const first = new Date(iso), now = new Date(), count = $('remWeek').checked ? 7 : 1;
+  const out = [];
+  for (let i = -1; iso && i <= count + 2 && out.length < count; i++) {
+    for (const x of windowsFor(Zone.addDays(dayOf(first), i))) {
+      if (out.length < count && x.name.toLowerCase().startsWith(kind) && x.w.start >= first - 60000 && x.w.end > now
+        && !out.some((y) => Math.abs(y.w.start - x.w.start) < 60000)) out.push(x);
+    }
+  }
+  if (!out.length) setRemStatus('There is no golden hour to add there. Pick another one from the list.', true);
+  return out;
 }
 
 const icsDate = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
@@ -469,7 +530,9 @@ function fireAlert(a) {
 function armAlerts() {
   alertTimers.forEach(clearTimeout);
   const list = alerts.load();
-  alertTimers = list.map((a) => setTimeout(() => fireAlert(a), Math.max(0, a.at - Date.now())));
+  // A browser timer can't wait more than about 24 days: longer waits are re-armed on the way.
+  alertTimers = list.map((a) => setTimeout(() => (a.at - Date.now() > 1000 ? armAlerts() : fireAlert(a)),
+    Math.min(2147000000, Math.max(0, a.at - Date.now()))));
   const next = list.filter((a) => a.at > Date.now()).sort((a, b) => a.at - b.at)[0];
   $('remClear').hidden = !list.length;
   const pending = list.filter((a) => a.at > Date.now()).length;

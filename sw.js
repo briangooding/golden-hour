@@ -1,10 +1,11 @@
 // Service worker: always fetch the app's own files from the network first so updates show
 // up straight away; fall back to the last copy when offline. Also handles notification taps.
-const CACHE = 'golden-hour-v28';
+const CACHE = 'golden-hour-v1.0.1';
 
 // Saved at install so the Home Screen app opens even with no signal (map tiles excepted).
 const APP_FILES = [
-  './', 'index.html', 'sun.js?v=27', 'app.js?v=27', 'map.js?v=27', 'weather.js?v=27', 'manifest.webmanifest',
+  './', 'index.html', 'sun.js?v=1.0.1', 'zone.js?v=1.0.1', 'coords.js?v=1.0.1', 'app.js?v=1.0.1', 'map.js?v=1.0.1',
+  'weather.js?v=1.0.1', 'manifest.webmanifest',
   'icon-180.png', 'icon-192.png', 'icon-512.png', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js',
 ];
 

@@ -5,7 +5,7 @@
   const WX = 'https://api.open-meteo.com/v1/forecast';
   const AQ = 'https://air-quality-api.open-meteo.com/v1/air-quality';
   const FRESH = 30 * 60000;
-  let data = null, loading = null, failed = '', triedAt = 0;
+  let data = null, loading = null, failed = '', failedKey = '', triedAt = 0;
 
   const key = () => `${state.lat.toFixed(2)},${state.lng.toFixed(2)}`;
   const cache = {
@@ -27,14 +27,14 @@
   async function load() {
     const k = key();
     const saved = cache.get();
-    if (saved && saved.key === k && Date.now() - saved.at < FRESH) { data = saved; return; }
-    const q = `latitude=${state.lat.toFixed(3)}&longitude=${state.lng.toFixed(3)}&timezone=GMT&timeformat=unixtime`;
+    if (saved && saved.key === k && saved.tz && Date.now() - saved.at < FRESH) { data = saved; return; }
+    const q = `latitude=${state.lat.toFixed(3)}&longitude=${state.lng.toFixed(3)}&timezone=auto&timeformat=unixtime`;
     const [wx, aq] = await Promise.allSettled([
       getJSON(`${WX}?${q}&forecast_days=16&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,precipitation_probability,weather_code,visibility`),
       getJSON(`${AQ}?${q}&forecast_days=7&hourly=pm2_5,aerosol_optical_depth,dust,us_aqi`),
     ]);
     if (wx.status === 'rejected' && aq.status === 'rejected') throw wx.reason;
-    data = { key: k, at: Date.now(), wx: wx.value ? wx.value.hourly : null, aq: aq.value ? aq.value.hourly : null };
+    data = { key: k, at: Date.now(), tz: wx.value ? wx.value.timezone : null, wx: wx.value ? wx.value.hourly : null, aq: aq.value ? aq.value.hourly : null };
     if (wx.value) cache.set(data); // keep a full answer only
   }
 
@@ -46,7 +46,7 @@
     }
     const now = new Date();
     for (let i = 0; i < 3; i++) {
-      const d = new Date(now); d.setDate(d.getDate() + i);
+      const d = Zone.addDays(today(), i);
       const hit = windowsFor(d).find((x) => x.w.end > now);
       if (hit) return hit;
     }
@@ -76,12 +76,11 @@
     if (w) {
       const low = w.cloud_cover_low ?? 0, mid = w.cloud_cover_mid ?? 0, high = w.cloud_cover_high ?? 0, total = w.cloud_cover ?? 0;
       const rain = w.precipitation_probability ?? 0, vis = w.visibility, code = w.weather_code ?? 0;
-      if (rain >= 60 || code >= 61) { down(0, 'rain'); notes.push(`Rain likely (${rain}% chance): grey, flat light.`); }
-      else if (rain >= 30) { down(1, 'showers'); notes.push(`Some chance of showers (${rain}%).`); }
+      const snow = (code >= 71 && code <= 77) || code === 85 || code === 86;
+      if (rain >= 60 || code >= 61) { down(0, snow ? 'snow' : 'rain'); notes.push(`${snow ? 'Snow' : 'Rain'} likely (${rain}% chance): grey, flat light.`); }
+      else if (rain >= 30) { down(1, 'showers'); notes.push(`Some chance of ${snow ? 'snow ' : ''}showers (${rain}%).`); }
       if (low >= 70 || total >= 90) { down(0, 'thick cloud'); notes.push('Thick or low cloud is likely to hide the sun: soft, grey light and little color.'); }
       else if (low >= 40) { down(1, 'patchy cloud'); notes.push('Patchy low cloud may block the sun at times.'); }
-      if (low < 40 && total < 90 && mid + high >= 20) notes.push('High or mid-level clouds can catch orange and pink light: good odds for a colorful sky.');
-      else if (total < 10) notes.push('Clear sky: warm direct light, but little color in the sky itself.');
       if (vis != null && vis < 2000) { down(0, 'fog'); notes.push('Fog or mist: very soft light, the sun may not show.'); }
       else if (vis != null && vis < 8000 && rain < 30) { down(1, 'hazy'); notes.push(`Hazy (visibility about ${Math.round(vis / 1000)} km): softer, warmer light.`); }
     }
@@ -91,6 +90,12 @@
       else if (aod >= 0.2 || pm >= 12) notes.push('Some haze or pollution: warmer, softer light and a redder sun near the horizon.');
       if (dust >= 50) notes.push('Dust in the air: hazy, yellowish light.');
       if (aqi != null && aqi > 100) notes.push(`Air quality is ${aqiName(aqi).toLowerCase()} (AQI ${aqi}): consider limiting time outside.`);
+    }
+    // Said only once everything is weighed, so it can't contradict a "poor" verdict.
+    if (w && level > 0) {
+      const low = w.cloud_cover_low ?? 0, total = w.cloud_cover ?? 0;
+      if (low < 40 && total < 90 && (w.cloud_cover_mid ?? 0) + (w.cloud_cover_high ?? 0) >= 20) notes.push('High or mid-level clouds can catch orange and pink light: good odds for a colorful sky.');
+      else if (total < 10) notes.push('Clear sky: warm direct light, but little color in the sky itself.');
     }
     if (!w) return { verdict: 'Cloud forecast unavailable right now', level: -1, notes: notes.length ? notes : ['Air quality looks fine.'], issues };
     if (!notes.length) notes.push('Nothing in the forecast should get in the way.');
@@ -127,28 +132,29 @@
     const tgt = target();
     if (!tgt) {
       $('wxTitle').textContent = 'Weather for golden hour';
-      $('wxVerdict').textContent = 'No golden hour to check in the next few days.';
+      setText($('wxVerdict'), 'No golden hour to check in the next few days.');
       $('wxNotes').innerHTML = ''; $('wxStats').innerHTML = '';
       return;
     }
     const mid = new Date((tgt.w.start.valueOf() + tgt.w.end.valueOf()) / 2);
-    const day = sameDay(tgt.w.start, new Date()) ? 'today' : tgt.w.start.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+    const day = onSameDay(tgt.w.start, new Date()) ? 'today' : fmtDate(tgt.w.start);
     $('wxTitle').textContent = `Weather for ${tgt.name.toLowerCase()}, ${day} ${fmtShortRange(tgt.w.start, tgt.w.end)}`;
     $('wxVerdict').className = 'wx-verdict';
-    if (!data) {
-      $('wxVerdict').textContent = failed || 'Checking the forecast…';
+    // Never show one place's forecast under another's name.
+    if (!data || data.key !== key()) {
+      setText($('wxVerdict'), (failedKey === key() && failed) || 'Checking the forecast…');
       $('wxNotes').innerHTML = ''; $('wxStats').innerHTML = '';
       return;
     }
     const w = at(data.wx, mid), a = at(data.aq, mid);
     if (!w && !a) {
-      $('wxVerdict').textContent = 'No forecast for this day yet: weather is forecast up to 16 days ahead, air quality up to 7.';
+      setText($('wxVerdict'), 'No forecast for this day yet: weather is forecast up to 16 days ahead, air quality up to 7.');
       $('wxNotes').innerHTML = ''; $('wxStats').innerHTML = '';
       return;
     }
     const r = assess(w, a);
     flagHero(r);
-    $('wxVerdict').textContent = r.verdict;
+    setText($('wxVerdict'), r.verdict);
     if (r.level >= 0) $('wxVerdict').classList.add(['poor', 'mixed', 'good'][r.level]);
     $('wxNotes').innerHTML = '';
     for (const n of r.notes) { const li = document.createElement('li'); li.textContent = n; $('wxNotes').append(li); }
@@ -158,19 +164,28 @@
   window.renderWeather = function () {
     if (state.lat == null) return;
     show();
-    const stale = !data || data.key !== key() || Date.now() - data.at > FRESH;
-    if (!stale || loading || (failed && Date.now() - triedAt < 5 * 60000)) return;
+    const k = key();
+    if (data && data.key === k) useZone(data.tz);
+    const stale = !data || data.key !== k || Date.now() - data.at > FRESH;
+    if (!stale || loading || (failed && failedKey === k && Date.now() - triedAt < 5 * 60000)) return;
     triedAt = Date.now();
     loading = load()
       .then(() => { failed = ''; })
       .catch((err) => {
+        failedKey = k;
         failed = err.status === 429
           ? 'The weather service is busy right now. It will try again shortly.'
           : navigator.onLine === false ? 'No connection: the weather will show when you are back online.'
             : 'Couldn\'t get the weather forecast right now. It will try again shortly.';
         if (!data || data.key !== key()) data = null;
       })
-      .finally(() => { loading = null; show(); });
+      .finally(() => {
+        loading = null;
+        // The place may have changed while this was loading: then fetch the new one straight away.
+        if (k !== key()) return window.renderWeather();
+        show();
+        if (data && data.key === k) useZone(data.tz);
+      });
   };
 
   window.renderWeather();

@@ -151,6 +151,8 @@
     position: relative; z-index: 0;
   }
   .map-fallback { display: grid; place-items: center; height: 100%; color: var(--muted); padding: 16px; text-align: center; }
+  .slider { display: grid; gap: 2px; margin-top: 10px; color: var(--muted); font-size: .82rem; }
+  .slider input { width: 100%; padding: 0; border: 0; min-height: 32px; accent-color: var(--map-sun); }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; color: var(--muted); font-size: .82rem; }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .legend i { display: inline-block; width: 18px; height: 0; border-top: 3px solid; }
@@ -230,6 +232,7 @@
   <header>
     <h1>Golden Hour</h1>
     <p id="place">Finding your location…</p>
+    <p class="status" id="tzNote" hidden></p>
     <button id="backToMe" class="back-to-me" type="button" hidden>Back to my location</button>
     <p class="status error loc-banner" id="locBanner" role="alert" hidden></p>
   </header>
@@ -251,8 +254,8 @@
     <button id="dayToday" type="button" hidden>Today</button>
   </nav>
 
-  <section class="card hero" id="hero" aria-live="polite">
-    <div class="eyebrow" id="heroLabel">Next golden hour</div>
+  <section class="card hero" id="hero">
+    <div class="eyebrow" id="heroLabel" aria-live="polite">Next golden hour</div>
     <div class="big" id="heroBig">--</div>
     <div class="detail" id="heroDetail"></div>
     <a class="hero-flag" id="heroFlag" href="#wxCard" hidden>* <span id="heroFlagText"></span> · Notes ↓</a>
@@ -261,13 +264,16 @@
   <section class="card">
     <h2 id="skyTitle">Sun right now</h2>
     <div class="map-wrap">
-      <div class="map" id="map" role="img" aria-label="Map of your location with the sun's direction"></div>
+      <div class="map" id="map" role="region" aria-label="Map of your location with the sun's direction"></div>
       <p class="map-note" id="mapNote" hidden></p>
       <div class="sun-chip" id="sunChip" hidden>
         <span id="sunChipText"></span>
         <button id="sunNow" type="button">Now</button>
       </div>
     </div>
+    <label class="slider">Time of day
+      <input type="range" id="timeSlider" min="0" max="1435" step="5">
+    </label>
     <div class="legend">
       <span><i class="l-you"></i>You (drag to move)</span>
       <span><i class="l-sun"></i>Sun (drag to pick a time)</span>
@@ -344,9 +350,9 @@
       </form>
       <form class="controls" id="coordForm">
         <label class="sr" for="lat">Latitude</label>
-        <input id="lat" inputmode="decimal" placeholder="Latitude">
+        <input id="lat" autocomplete="off" placeholder="Latitude">
         <label class="sr" for="lng">Longitude</label>
-        <input id="lng" inputmode="decimal" placeholder="Longitude">
+        <input id="lng" autocomplete="off" placeholder="Longitude">
         <button type="submit">Set</button>
       </form>
       <div class="controls">
@@ -356,16 +362,16 @@
     </div>
   </details>
 
-  <section class="card wx" id="wxCard" aria-live="polite">
+  <section class="card wx" id="wxCard">
     <h2 id="wxTitle">Weather for golden hour</h2>
-    <p class="wx-verdict" id="wxVerdict">Checking the forecast…</p>
+    <p class="wx-verdict" id="wxVerdict" aria-live="polite">Checking the forecast…</p>
     <ul class="wx-notes" id="wxNotes"></ul>
     <p class="wx-stats" id="wxStats"></p>
     <p class="wx-src">Forecast and air quality from <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>. A rough guide to the light, not a guarantee.</p>
   </section>
 
   <p class="foot">Golden hour: from 6° above the horizon to sunset (sunrise to 6° up in the morning). Blue hour: sun 4°–6° below the horizon.
-    Tip: in Google Maps, long-press a spot to copy its coordinates. Times use your phone's time zone.</p>
+    Tip: in Google Maps, long-press a spot to copy its coordinates. Times are local to the place shown. Version 1.0.1.</p>
 </main>
 
 <script>
@@ -374,16 +380,18 @@
     function show(msg) {
       var el = document.getElementById('appError');
       if (!el) { el = document.createElement('p'); el.id = 'appError'; el.className = 'status error app-error'; document.querySelector('main').prepend(el); }
-      el.textContent = 'Something went wrong: ' + msg + ' (Golden Hour v27)';
+      el.textContent = 'Something went wrong: ' + msg + ' (Golden Hour 1.0.1)';
     }
     window.addEventListener('error', function (e) { show((e.message || 'script error') + (e.lineno ? ' at line ' + e.lineno : '')); });
     window.addEventListener('unhandledrejection', function (e) { show(String(e.reason && (e.reason.message || e.reason))); });
   })();
 </script>
 <script src="vendor/leaflet/leaflet.js"></script>
-<script src="sun.js?v=27"></script>
-<script src="app.js?v=27"></script>
-<script src="map.js?v=27"></script>
-<script src="weather.js?v=27"></script>
+<script src="sun.js?v=1.0.1"></script>
+<script src="zone.js?v=1.0.1"></script>
+<script src="coords.js?v=1.0.1"></script>
+<script src="app.js?v=1.0.1"></script>
+<script src="map.js?v=1.0.1"></script>
+<script src="weather.js?v=1.0.1"></script>
 </body>
 </html>
